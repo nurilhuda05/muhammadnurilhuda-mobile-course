@@ -38,6 +38,14 @@ app.*.symbols
 
 # Obfuscation related
 app.*.map.json
+/build/symbols/
+
+# Local environment secrets and signing keys
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
 
 # Android Studio will place build artifacts here
 /android/app/debug
