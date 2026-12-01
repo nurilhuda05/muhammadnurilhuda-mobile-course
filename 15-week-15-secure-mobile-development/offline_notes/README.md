@@ -1,5 +1,13 @@
 # Offline Notes — Jobsheet 15: Secure Mobile Development
 
+- **Nama:** Muhammad Nuril Huda
+- **NIM:** 244107020004
+- **Kelas:** TI-3G
+- **Mata Kuliah:** Pemrograman Mobile
+- **Modul:** Minggu 15 - Secure Mobile Development
+- **Aplikasi:** Offline Notes (`offline_notes`, Versi `1.0.0+2`)
+- **Branch Kerja:** `feature/week-15-secure-mobile-development`
+
 Laporan dan implementasi pengerjaan **Jobsheet 15 – Secure Mobile Development** pada aplikasi Flutter **Offline Notes** (`15-week-15-secure-mobile-development/offline_notes`).
 
 ---
@@ -93,3 +101,34 @@ flutter pub deps --style=compact
 ### Catatan Keterbatasan Lingkungan Uji Perangkat
 - **Android Emulator (`Pixel_7`):** Emulator berhasil dijalankan dari AVD lokal, namun koneksi ADB berstatus `unauthorized` karena dialog otorisasi kunci RSA USB debugging pada GUI emulator memerlukan interaksi pengguna secara langsung pada sesi desktop. Oleh karena itu, verifikasi binary Android dilakukan melalui kompilasi APK/AAB rilis R8+obfuscation dan inspeksi manifest hasil kompilasi menggunakan `aapt2 dump xmltree`.
 - **Windows Desktop Integration Test (`integration_test/app_test.dart`):** Tidak dapat dikompilasi di workstation lokal karena toolchain C++ Visual Studio belum terpasang (`Unable to find suitable Visual Studio toolchain`).
+
+---
+
+## 7. Jawaban Pertanyaan Refleksi
+
+### 1. Risiko keamanan apa yang paling berdampak pada aplikasi Anda dan mengapa?
+Risiko yang paling berdampak pada aplikasi `offline_notes` adalah **kebocoran dan penyalahgunaan Gemini API Key (`ai_api_key`)** (`AST-01`, kategori **M1 – Improper Credential Usage**, **M5 – Insecure Communication**, dan **M9 – Insecure Data Storage**). Alasannya, aplikasi ini bekerja secara *offline-first* dan *client-only* tanpa backend autentikasi pengguna, sehingga API key Gemini milik pengguna merupakan satu-satunya kredensial sensitif bernilai kuota/biaya yang dikelola langsung oleh perangkat. Sebelum *hardening*, API key dikirim lewat URL query string (`?key=$apiKey`) yang mudah tercatat pada log jaringan/proxy, pesan error mentah (`response.body`) diteruskan ke UI, blok `catch` di `saveApiKey()` memanggil `deleteAll()`, dan belum tersedia opsi penghapusan key maupun `FLAG_SECURE`.
+
+### 2. Kontrol mana yang gagal atau belum ada, dan bagaimana Anda memprioritaskan perbaikannya?
+Kontrol yang sebelumnya belum tersedia atau bermasalah meliputi:
+- Pengiriman API key via HTTP header (`x-goog-api-key`), penegakan `https`, dan batas *timeout* request pada `AiService`.
+- Abstraksi `SecretStore` dengan opsi enkripsi platform eksplisit (`EncryptedSharedPreferences` pada Android dan `KeychainAccessibility.unlocked_this_device` pada iOS), penghapusan `deleteAll()`, validasi input kosong, serta metode `deleteApiKey()`.
+- Pembatasan logging hanya saat `kDebugMode` beserta redaksi pola sensitif dan sanitasi error UI (`AppLogger`).
+- Hardening UI `ApiKeyDialog` (tanpa prefill plaintext, `autocorrect: false`, `enableSuggestions: false`, tombol `Hapus`) dan aktivasi Android `FLAG_SECURE` di `ChatScreen`.
+- Hardening Android & pipeline build (`allowBackup="false"`, `usesCleartextTraffic="false"`, `network_security_config.xml`, R8 `isMinifyEnabled`/`isShrinkResources`, `--obfuscate --split-debug-info=build/symbols`, `.gitignore`, dan *security hygiene checks* di CI).
+
+Prioritas perbaikan ditentukan berdasarkan penilaian *likelihood × impact* pada [docs/threat-model.md](docs/threat-model.md): perbaikan berisiko **Kritis/Tinggi** pada kredensial & komunikasi API (`AST-01`) dikerjakan lebih dahulu, disusul sanitasi log/error & privasi layar (`AST-03`), lalu hardening platform, binary obfuscation, dan CI/CD (`AST-02`, `AST-04`, `AST-06`), serta pengujian unit/widget keamanan (`53/53` test lulus) untuk mencegah regresi.
+
+### 3. Bagian mana dari hasil AI yang Anda tolak setelah verifikasi, dan apa alasannya?
+Beberapa rekomendasi generik yang ditolak setelah verifikasi langsung terhadap kode sumber dan pedoman Jobsheet 15 antara lain:
+1. **Penerapan *certificate pinning* statis pada `generativelanguage.googleapis.com`:** Ditolak karena domain tersebut dikelola pihak ketiga (Google) yang melakukan rotasi sertifikat dan CA secara dinamis tanpa koordinasi dengan aplikasi klien; pinning statis tanpa rotasi terkontrol justru berisiko memicu *app lockout* massal, dan hal ini juga dilarang oleh panduan Jobsheet 15 (*"Jangan mem-pin domain pihak ketiga yang tidak Anda kendalikan"*).
+2. **Penambahan simulasi alur login JWT / refresh token fiktif:** Ditolak karena hasil analisis kode membuktikan `offline_notes` memang tidak memiliki akun pengguna maupun endpoint autentikasi backend, sehingga mengarang fitur/endpoint auth akan menyalahi arsitektur dan aturan kejujuran implementasi.
+3. **Upgrade paksa `flutter_secure_storage` dari `9.2.4` ke `11.2.0` dan penghapusan mendadak paket `pubspec.yaml`:** Ditunda secara terencana ke *risk register* (`RSK-04`) karena perubahan mayor berpotensi memicu *breaking changes* pada konfigurasi platform Android/iOS yang belum diuji penuh di perangkat fisik.
+
+### 4. Risiko sisa apa yang Anda terima, dan dengan justifikasi apa?
+Seluruh risiko sisa didokumentasikan secara eksplisit pada [docs/risk-register.md](docs/risk-register.md), yaitu:
+- **`RSK-01` (Tidak ada *certificate pinning* statis pada endpoint Google):** Diterima karena domain pihak ketiga dikelola Google; dikompensasi dengan penegakan HTTPS, `network_security_config.xml` (`cleartextTrafficPermitted="false"`, hanya *system trust anchors*), dan validasi sertifikat TLS standar OS.
+- **`RSK-02` (SQLite `clean_notes.db` belum memakai SQLCipher):** Diterima sementara untuk catatan belajar lokal non-finansial dengan kompensasi `android:allowBackup="false"` dan pemisahan API key ke `SecureSecretStore`.
+- **`RSK-03` (Build release memakai `debug` signing di lingkungan lab):** Diterima khusus lingkungan praktikum karena tidak tersedia keystore produksi dan mengikuti batas tugas agar tidak mengubah keystore tanpa informasi resmi; mitigasi sebelum produksi menggunakan release keystore via CI Secrets.
+- **`RSK-04` (Dependensi lama/discontinued/retracted & paket tak terpakai di `pubspec.yaml`):** Diterima sementara demi stabilitas build lintas platform dan dijadwalkan untuk sprint pemeliharaan dependensi berikutnya.
+- **`RSK-05` & `RSK-06` (Firebase client `apiKey` publik & model BYOK di memori runtime):** Client `apiKey` Firebase merupakan pengenal klien non-rahasia (ditindaklanjuti pembatasan Android package + SHA-1 di Google Cloud Console), sedangkan paparan runtime BYOK ditekan melalui header `x-goog-api-key`, redaksi log, dan `FLAG_SECURE` hingga tersedia backend proxy kampus.
