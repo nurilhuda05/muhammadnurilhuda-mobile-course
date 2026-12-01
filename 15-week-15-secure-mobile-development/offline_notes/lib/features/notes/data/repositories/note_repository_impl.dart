@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../../../core/failures.dart';
+import '../../../../core/security/app_logger.dart';
 import '../../domain/entities/note.dart';
 import '../../domain/repositories/note_repository.dart';
 import '../models/note_model.dart';
@@ -47,9 +48,16 @@ class NoteRepositoryImpl implements NoteRepository {
       if (_cachedNotes != null) {
         return (notes: _cachedNotes!, failure: null);
       }
+      AppLogger.log(
+        'Gagal membaca catatan dari SQLite',
+        name: 'NoteRepositoryImpl',
+        error: e,
+      );
       return (
         notes: const <Note>[],
-        failure: LocalFailure('Gagal membaca catatan: $e'),
+        failure: const LocalFailure(
+          'Gagal membaca catatan dari penyimpanan lokal.',
+        ),
       );
     }
   }
@@ -86,7 +94,17 @@ class NoteRepositoryImpl implements NoteRepository {
 
       return (note: createdNote, failure: null);
     } catch (e) {
-      return (note: null, failure: LocalFailure('Gagal menyimpan catatan: $e'));
+      AppLogger.log(
+        'Gagal menyimpan catatan ke SQLite',
+        name: 'NoteRepositoryImpl',
+        error: e,
+      );
+      return (
+        note: null,
+        failure: const LocalFailure(
+          'Gagal menyimpan catatan ke penyimpanan lokal.',
+        ),
+      );
     }
   }
 }

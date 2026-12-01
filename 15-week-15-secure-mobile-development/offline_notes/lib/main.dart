@@ -5,6 +5,7 @@ import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/security/app_logger.dart';
 import 'firebase_options.dart';
 import 'routes.dart';
 
@@ -23,7 +24,7 @@ void main() async {
       return true;
     };
   } catch (e) {
-    debugPrint('Firebase initialization notice: $e');
+    AppLogger.log('Firebase initialization notice', name: 'main', error: e);
   }
 
   runApp(const ProviderScope(child: MyApp()));

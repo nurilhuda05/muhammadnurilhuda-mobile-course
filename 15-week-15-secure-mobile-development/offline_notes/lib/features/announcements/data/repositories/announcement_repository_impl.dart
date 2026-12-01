@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../../../core/failures.dart';
+import '../../../../core/security/app_logger.dart';
 import '../../domain/entities/announcement.dart';
 import '../../domain/repositories/announcement_repository.dart';
 import '../models/announcement_model.dart';
@@ -21,9 +22,16 @@ class AnnouncementRepositoryImpl implements AnnouncementRepository {
           .toList();
       return (announcements: announcements, failure: null);
     } catch (e) {
+      AppLogger.log(
+        'Gagal membaca pengumuman dari SQLite',
+        name: 'AnnouncementRepositoryImpl',
+        error: e,
+      );
       return (
         announcements: const <Announcement>[],
-        failure: LocalFailure('Gagal membaca pengumuman: $e'),
+        failure: const LocalFailure(
+          'Gagal membaca pengumuman dari penyimpanan lokal.',
+        ),
       );
     }
   }

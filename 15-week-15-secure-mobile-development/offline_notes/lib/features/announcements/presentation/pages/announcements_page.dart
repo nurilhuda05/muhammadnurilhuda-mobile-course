@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/security/app_logger.dart';
 import '../providers/announcements_providers.dart';
 import '../widgets/announcement_card.dart';
 
@@ -19,7 +20,7 @@ class AnnouncementsPage extends ConsumerWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text('$e'),
+              Text(AppLogger.sanitizeErrorMessage(e)),
               const SizedBox(height: 8),
               ElevatedButton(
                 onPressed: () => ref.invalidate(announcementsProvider),
