@@ -1,119 +1,95 @@
-# Offline Notes - Praktikum Minggu 14: Deployment & Monitoring
+# Offline Notes — Jobsheet 15: Secure Mobile Development
 
-Aplikasi Flutter Offline Notes dengan arsitektur Clean Architecture, integrasi SQLite lokal, asistensi AI, dan pipeline Rilis Beta Terbatas serta Monitoring Pasca-Rilis (Firebase Crashlytics & Analytics).
-
----
-
-## 1. Ringkasan Proyek
-- Mata Kuliah: Pemrograman Mobile
-- Modul: Minggu 14 - Rilis Beta Terbatas, Umpan Balik, dan Monitoring Pasca-Rilis
-- Nama Pengembang: Muhammad Nuril Huda
-- NIM: 244107020004
-- Kelas: TI-3G
-- Versi Aplikasi: 1.0.0+2 (Kandidat Rilis Beta)
-- Branch Kerja: feature/week-14-beta-release-monitoring
+Laporan dan implementasi pengerjaan **Jobsheet 15 – Secure Mobile Development** pada aplikasi Flutter **Offline Notes** (`15-week-15-secure-mobile-development/offline_notes`).
 
 ---
 
-## 2. Fitur Utama
-1. Penyimpanan Catatan Offline: Manajemen catatan lokal cepat dan andal menggunakan SQLite (sqflite).
-2. Pencarian Real-Time: Filter judul catatan instan tanpa membebani performa UI.
-3. Asisten AI Terintegrasi: Integrasi layanan Gemini AI dengan sistem prompt berbatas bahasa dan proteksi privasi.
-4. Firebase Crashlytics: Penangkapan error fatal (Flutter error & asynchronous platform error) dan non-fatal secara real-time.
-5. Firebase Analytics: Pelacakan event non-sensitif (beta_feedback_sent, beta_app_opened) untuk pemantauan adopsi fitur tanpa melanggar privasi pengguna.
-6. Menu Telemetry Beta: Menu interaktif pada AppBar untuk memudahkan tester mengirim feedback dan menguji penanganan error.
+## 1. Tujuan Pengerjaan
+
+1. Menganalisis arsitektur, alur data, penyimpanan kredensial, komunikasi jaringan, dan konfigurasi build aplikasi *Offline Notes* berdasarkan **OWASP Mobile Top 10 (2024)**.
+2. Menyusun *threat model*, *security review*, dan *risk register* berbasis bukti kode dan konfigurasi aktual.
+3. Menerapkan *hardening* nyata pada penyimpanan kredensial, komunikasi API, sanitasi log dan pesan error, privasi layar sensitif, konfigurasi Android release, serta pipeline CI/CD.
+4. Memastikan seluruh fitur lama tetap berjalan melalui *regression testing* dan menambahkan pengujian keamanan (*unit* & *widget test*) yang terverifikasi.
 
 ---
 
-## 3. Menjalankan dan Menguji Proyek
+## 2. Ruang Lingkup Security Review
 
-### 1. Instalasi Dependensi
+- **Kode Sumber Aplikasi (`lib/`):** `main.dart`, `routes.dart`, `firebase_options.dart`, `ai/ai_service.dart`, `core/telemetry_service.dart`, `core/database/database_helper.dart`, fitur `notes`, `announcements`, dan `chat_screen.dart`.
+- **Konfigurasi Platform & Build:** `android/app/build.gradle.kts`, `android/app/src/main/AndroidManifest.xml`, `MainActivity.kt`, `network_security_config.xml`, `proguard-rules.pro`, `ios/Runner/Info.plist`, dan `project.pbxproj`.
+- **Manajemen Dependensi & CI/CD:** `pubspec.yaml`, `pubspec.lock`, `.gitignore`, dan `.github/workflows/flutter-ci.yml`.
+- **Catatan Ruang Lingkup Autentikasi:** Aplikasi `offline_notes` bersifat *offline-first* dan **tidak memiliki akun pengguna, endpoint login backend, maupun JWT access/refresh token**. Kredensial sensitif yang dikelola di perangkat adalah **Gemini API Key (`ai_api_key`)** untuk fitur Asisten AI.
+
+---
+
+## 3. Teknologi dan Alat yang Digunakan
+
+- **Framework & SDK:** Flutter `3.47.8` (channel `stable`), Dart `3.13.7`
+- **Keamanan & Penyimpanan:** `flutter_secure_storage` (`9.2.4`), Android Keystore / EncryptedSharedPreferences, iOS Keychain, Android `NetworkSecurityConfig`, Android `WindowManager.LayoutParams.FLAG_SECURE`, R8/ProGuard, dan Dart `--obfuscate --split-debug-info`
+- **Jaringan & Monitoring:** `http` (`1.6.0`), `firebase_core` (`5.2.0`), `firebase_crashlytics` (`6.1.0`), `firebase_analytics` (`13.1.0`)
+- **Analisis & Pengujian:** `dart format`, `flutter analyze --fatal-infos`, `flutter test --coverage`, `flutter pub outdated`, `flutter pub deps`, `aapt2.exe`, dan **GitHub Actions** (`ubuntu-latest`)
+
+---
+
+## 4. Ringkasan Hasil Pengerjaan & Daftar Perbaikan
+
+| Area | Perbaikan yang Diterapkan | Lokasi Utama |
+|---|---|---|
+| **Keamanan API & Transport** | Memindahkan Gemini API key dari URL query string (`?key=...`) ke HTTP header `x-goog-api-key`, menegakkan skema `https`, menambah timeout 15 detik, dan menangani error HTTP `401/403/404/429` serta `TimeoutException`/`SocketException`. | [ai_service.dart](lib/ai/ai_service.dart) |
+| **Secure Storage & Kredensial** | Membuat abstraksi `SecretStore` (`SecureSecretStore`) dengan `AndroidOptions(encryptedSharedPreferences: true)` dan `IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device)`, menghapus `deleteAll()` fallback destruktif, menolak input kosong, serta menambah `deleteApiKey()` & `hasApiKey()`. | [secret_store.dart](lib/core/security/secret_store.dart), [ai_service.dart](lib/ai/ai_service.dart) |
+| **Redaksi Log & Sanitasi Error** | Membuat `AppLogger` berbatas `kDebugMode` dengan redaksi pola `AIza...`, `Bearer ...`, dan secret pada query/header; mengganti `debugPrint`/`developer.log` dan menyamarkan seluruh pesan error di `AiService`, repositories, `NotesPage`, `AnnouncementsPage`, dan `ChatScreen`. | [app_logger.dart](lib/core/security/app_logger.dart), [main.dart](lib/main.dart), [telemetry_service.dart](lib/core/telemetry_service.dart) |
+| **Privasi UI & `FLAG_SECURE`** | Menghapus *prefill* plaintext API key di `ApiKeyDialog`, menonaktifkan `autocorrect`/`enableSuggestions`, menambah tombol `Hapus`, serta mengaktifkan `FLAG_SECURE` via `MethodChannel` saat `ChatScreen` dibuka. | [chat_screen.dart](lib/features/chat_screen.dart), [screen_security_service.dart](lib/core/security/screen_security_service.dart), [MainActivity.kt](android/app/src/main/kotlin/com/example/week5_offline_notes/MainActivity.kt) |
+| **Hardening Android & Build** | Menambah `network_security_config.xml` (`cleartextTrafficPermitted="false"`, hanya `system` CAs), menetapkan `android:allowBackup="false"` dan `android:usesCleartextTraffic="false"`, serta mengaktifkan R8 (`isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-rules.pro`) dan `--obfuscate --split-debug-info=build/symbols` (ukuran APK menyusut dari `53.98 MB` ke `48.8 MB`). | [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml), [network_security_config.xml](android/app/src/main/res/xml/network_security_config.xml), [build.gradle.kts](android/app/build.gradle.kts), [proguard-rules.pro](android/app/proguard-rules.pro) |
+| **Repo Hygiene & CI/CD** | Menambahkan pola `.env*`, `*.jks`, `*.keystore`, `key.properties`, dan `/build/symbols/` ke `.gitignore`; menambahkan matrix `week15-secure-mobile-development` beserta *security hygiene checks* dan obfuscated build di GitHub Actions. | [.gitignore](.gitignore), [flutter-ci.yml](../../.github/workflows/flutter-ci.yml) |
+| **Pengujian Keamanan & Regresi** | Menambahkan 17 unit & widget test keamanan (`AppLogger`, `SecureSecretStore`, `AiService`, dan `ChatScreen`), meningkatkan total kelulusan test dari `36` menjadi `53` test lulus. | [app_logger_test.dart](test/core/security/app_logger_test.dart), [secret_store_test.dart](test/core/security/secret_store_test.dart), [ai_service_test.dart](test/ai/ai_service_test.dart), [chat_screen_test.dart](test/features/chat_screen_test.dart) |
+
+---
+
+## 5. Cara Menjalankan Test dan Verifikasi
+
+Jalankan seluruh perintah berikut dari direktori `15-week-15-secure-mobile-development/offline_notes`:
+
 ```bash
+# 1. Instal dependensi
 flutter pub get
-```
 
-### 2. Validasi Format Kode & Analisis Statis
-```bash
+# 2. Pemeriksaan format kode
 dart format --output=none --set-exit-if-changed .
+
+# 3. Analisis statis ketat
 flutter analyze --fatal-infos
+
+# 4. Seluruh unit & widget test (53 tests) dengan coverage
+flutter test --coverage
+
+# 5. Build release APK & AAB dengan R8 dan Dart obfuscation
+flutter build apk --release --obfuscate --split-debug-info=build/symbols --android-skip-build-dependency-validation
+flutter build appbundle --release --obfuscate --split-debug-info=build/symbols --android-skip-build-dependency-validation
+
+# 6. Audit dependensi
+flutter pub outdated
+flutter pub deps --style=compact
 ```
-
-### 3. Menjalankan Pengujian Otomatis (36 Tests)
-```bash
-flutter test
-```
-
-### 4. Membangun Binary Rilis (APK & AAB)
-```bash
-# Membangun Android App Bundle (AAB) untuk Google Play / Pengujian Internal
-flutter build appbundle --release --android-skip-build-dependency-validation
-
-# Membangun APK Rilis untuk Sideloading / Firebase App Distribution
-flutter build apk --release --android-skip-build-dependency-validation
-```
-
-Artefak hasil build:
-- AAB: `build/app/outputs/bundle/release/app-release.aab`
-- APK: `build/app/outputs/flutter-apk/app-release.apk`
 
 ---
 
-## 4. Jawaban Pertanyaan Refleksi
+## 6. Dokumentasi dan Bukti Pengujian
 
-### 1. Bukti apa saja yang diperlukan sebelum memutuskan untuk memperluas distribusi beta ke audiens yang lebih besar?
-Sebelum memperluas rilis beta (misalnya dari Internal Testing ke Closed/Open Beta atau Staged Rollout Production), tim rilis wajib mengumpulkan bukti-bukti kuantitatif dan kualitatif berikut:
-- Metrik Crash-Free Sessions & Users yang Konsisten: Tingkat crash-free sessions minimal berada di atas 99.5% (atau idealnya > 99.9%) dari setidaknya 50-100 sesi pengujian pengguna riil.
-- Zero Critical / Blocker Regressions: Tidak ada laporan fatal crash pada alur utama aplikasi (core user journeys), seperti kegagalan membuka aplikasi (launch crash), kehilangan catatan pada SQLite, atau kegagalan navigasi.
-- Verifikasi ANR (Application Not Responding): Angka ANR rate di bawah ambang batas Google Play (bad behavior threshold < 0.47%).
-- Kelulusan Seluruh Automated Tests & CI Verification: Pipeline CI harus 100% hijau (green build) pada commit kandidat rilis, meliputi format, analisis statis, dan regression tests.
-- Umpan Balik Positif Tester: Umpan balik kualitatif mengenai kinerja UI, keterbacaan, dan responsivitas pada ragam resolusi layar serta versi sistem operasi Android yang berbeda.
+### Dokumen Keamanan
+- Threat Model: [docs/threat-model.md](docs/threat-model.md)
+- Security Review & Privacy Assessment: [docs/security-review.md](docs/security-review.md)
+- Risk Register & Residual Risk Acceptance: [docs/risk-register.md](docs/risk-register.md)
 
-### 2. Bagaimana kriteria dan proses Anda dalam memutuskan untuk menahan (hold/rollback) atau melanjutkan rilis?
-Kriteria Pengambilan Keputusan:
-- Lanjutkan Rilis (Proceed / Rollout):
-  - Metrik crash-free sessions stabil >= 99.5%.
-  - Tidak ditemukan masalah keamanan (security vulnerability) atau kebocoran data.
-  - Sinyal telemetry membuktikan adopsi fitur berjalan normal tanpa anomali lonjakan error.
-- Tahan / Hentikan Distribusi (Hold / Pause Rollout):
-  - Terjadi lonjakan issue baru (new crash cluster) segera setelah update diunduh tester.
-  - Ditemukan error non-fatal yang merusak integritas data (misal catatan gagal disimpan).
-  - Terdapat laporan kendala performa berat (stuttering, battery drain ekstrem, atau memory leak).
-- Lakukan Penarikan (Rollback):
-  - Terjadi crash fatal saat aplikasi pertama kali dibuka (crash-on-launch) yang memengaruhi lebih dari 1% pengguna.
-  - Terjadi kerusakan atau corruption pada skema database lokal saat migrasi.
+### Bukti Screenshot (`screenshots/`)
+1. **Pipeline GitHub Actions CI Berhasil (Seluruh Matrix Job Hijau):**  
+   ![GitHub Actions CI Success](screenshots/01_github_actions_ci_success.png)
+2. **Riwayat Commit Bertahap pada Branch `feature/week-15-secure-mobile-development`:**  
+   ![GitHub Branch Commits](screenshots/02_github_branch_commits.png)
+3. **Detail Langkah Job `Build & Test (week15-secure-mobile-development)`:**  
+   ![CI Week 15 Job Steps](screenshots/03_ci_week15_job_steps.png)
+4. **Konfigurasi Hardening `AndroidManifest.xml` di Repository:**  
+   ![AndroidManifest Hardening](screenshots/04_android_security_config_github.png)
 
-Prosedur Eksekusi Triage & Rollback:
-1. Identifikasi & Hentikan: Hentikan sementara persentase rilis (halt staged rollout) pada Play Console atau nonaktifkan link distribusi tester.
-2. Reproduksi Masalah: Mengunduh stack trace dan metadata perangkat dari Crashlytics, lalu mereproduksi masalah pada perangkat lab/emulator lokal.
-3. Analisis Akar Masalah (Root Cause Analysis): Menentukan apakah bug disebabkan oleh kode Dart, dependensi native, atau kompatibilitas OS.
-4. Perbaikan & Pengujian Tambahan: Membuat branch fix/*, memperbaiki bug, menambahkan unit/widget test regresi untuk mencegah kejadian berulang.
-5. Rilis Patch Baru: Menaikkan build number (misal 1.0.0+3), memvalidasi di CI, dan merilis ulang kandidat patch perbaikan.
-
-### 3. Data apa saja yang tidak perlu dan dilarang dikirim ke layanan monitoring (Analytics & Crashlytics)?
-Berdasarkan prinsip Privacy by Design, regulasi privasi global (GDPR, CCPA), dan ketentuan keamanan Jobsheet 14, data berikut dilarang keras dikirim ke Analytics, Crashlytics, maupun prompt AI:
-- Informasi Pribadi Pengguna (Personally Identifiable Information / PII): Nama lengkap, alamat email pribadi, nomor telepon, tanggal lahir, NIK/NIM, alamat rumah, atau nomor identitas kependudukan.
-- Data Kredensial & Autentikasi: Password akun, token sesi JWT, refresh token, API keys privat (seperti Gemini AI API Key), PIN, atau private cryptographic keys.
-- Isi Konten Pribadi Pengguna (User-Generated Content): Teks judul dan isi catatan pengguna, log obrolan dengan asisten AI, isi clipboard perangkat, atau lampiran foto/file privat.
-- Informasi Finansial & Medis: Nomor kartu kredit, rekening bank, maupun data kesehatan sensitif.
-- Pengenal Perangkat yang Bersifat Permanen (Hardware Identifiers): Nomor IMEI perangkat fisik, MAC Address Wi-Fi, atau Serial Number perangkat (Google mewajibkan penggunaan Advertising ID yang dapat direset pengguna atau App Instance ID acak).
-
-Praktik Terbaik yang Diterapkan:
-Hanya kirimkan data telemetri yang bersifat teknis, agregat, dan non-identifiable, seperti nama aksi/event abstrak (beta_feedback_sent), nama layar tampilan (screen_name: home), versi aplikasi (1.0.0+2), versi OS Android, model perangkat teknis, serta obfuscated stack trace tanpa string input pengguna.
-
----
-
-## 5. Dokumentasi Pengujian dan Screenshot
-
-Dokumentasi tangkapan layar pengujian pada Android Emulator Pixel 7:
-1. Aplikasi Terinstal dan Terbuka: [docs/screenshots/01_app_installed_and_opened.png](docs/screenshots/01_app_installed_and_opened.png)
-2. Home Notes Berjalan: [docs/screenshots/02_home_notes_running.png](docs/screenshots/02_home_notes_running.png)
-3. Menu Beta & Telemetry: [docs/screenshots/03_beta_telemetry_menu_open.png](docs/screenshots/03_beta_telemetry_menu_open.png)
-4. Event Analytics Terpicu: [docs/screenshots/04_feedback_event_triggered.png](docs/screenshots/04_feedback_event_triggered.png)
-5. Laporan Crashlytics Non-Fatal: [docs/screenshots/05_telemetry_events_triggered.png](docs/screenshots/05_telemetry_events_triggered.png)
-
----
-
-## 6. Laporan Praktikum dan Catatan Rilis
-Laporan resmi jobsheet beserta analisis mendalam, catatan rilis, dan hasil telemetry tersedia di:
-- Laporan Praktikum Rilis dan Monitoring: [docs/release-report.md](docs/release-report.md)
-- Catatan Rilis Beta (Release Notes): [docs/release-notes.md](docs/release-notes.md)
+### Catatan Keterbatasan Lingkungan Uji Perangkat
+- **Android Emulator (`Pixel_7`):** Emulator berhasil dijalankan dari AVD lokal, namun koneksi ADB berstatus `unauthorized` karena dialog otorisasi kunci RSA USB debugging pada GUI emulator memerlukan interaksi pengguna secara langsung pada sesi desktop. Oleh karena itu, verifikasi binary Android dilakukan melalui kompilasi APK/AAB rilis R8+obfuscation dan inspeksi manifest hasil kompilasi menggunakan `aapt2 dump xmltree`.
+- **Windows Desktop Integration Test (`integration_test/app_test.dart`):** Tidak dapat dikompilasi di workstation lokal karena toolchain C++ Visual Studio belum terpasang (`Unable to find suitable Visual Studio toolchain`).
