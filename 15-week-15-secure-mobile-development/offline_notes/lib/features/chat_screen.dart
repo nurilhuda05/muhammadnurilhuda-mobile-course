@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ai/ai_service.dart';
+import '../core/security/app_logger.dart';
+import '../core/security/screen_security_service.dart';
 
 final aiServiceProvider = Provider<AiService>((ref) => AiService());
 
@@ -28,7 +30,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String _streamingText = '';
 
   @override
+  void initState() {
+    super.initState();
+    ScreenSecurityService.setSecureScreen(true);
+  }
+
+  @override
   void dispose() {
+    ScreenSecurityService.setSecureScreen(false);
     _controller.dispose();
     super.dispose();
   }
@@ -61,12 +70,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         });
       }
       if (!mounted) return;
+      final safeDetail = AppLogger.sanitizeErrorMessage(e);
       final shouldOpenSettings = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Layanan AI Sibuk'),
           content: Text(
-            'Coba lagi nanti atau gunakan mode offline.\n\nDetail: $e',
+            'Coba lagi nanti atau gunakan mode offline.\n\nDetail: $safeDetail',
           ),
           actions: [
             TextButton(
@@ -108,21 +118,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _showApiKeyDialog() async {
     final aiService = ref.read(aiServiceProvider);
-    final currentKey = await aiService.getApiKey() ?? '';
+    final hasExistingKey = await aiService.hasApiKey();
 
     if (!mounted) return;
-    final newKey = await showDialog<String>(
+    final result = await showDialog<ApiKeyDialogResult>(
       context: context,
-      builder: (_) => ApiKeyDialog(initialKey: currentKey),
+      builder: (_) => ApiKeyDialog(hasExistingKey: hasExistingKey),
     );
 
-    if (newKey != null && mounted) {
+    if (result == null || !mounted) return;
+
+    if (result.shouldDelete) {
       try {
-        await aiService.saveApiKey(newKey);
+        await aiService.deleteApiKey();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('API Key berhasil disimpan dengan aman.'),
+              content: Text('API Key berhasil dihapus dari penyimpanan aman.'),
             ),
           );
         }
@@ -130,11 +142,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Gagal menyimpan API Key: $e'),
+              content: Text(
+                'Gagal menghapus API Key: ${AppLogger.sanitizeErrorMessage(e)}',
+              ),
               backgroundColor: Colors.red,
             ),
           );
         }
+      }
+      return;
+    }
+
+    final newKey = result.apiKey?.trim() ?? '';
+    if (newKey.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'API Key tidak boleh kosong. Gunakan tombol Hapus untuk menghapus key.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    try {
+      await aiService.saveApiKey(newKey);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('API Key berhasil disimpan dengan aman.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Gagal menyimpan API Key: ${AppLogger.sanitizeErrorMessage(e)}',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
       }
     }
   }
@@ -235,23 +284,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 }
 
-class ApiKeyDialog extends StatefulWidget {
-  final String initialKey;
+class ApiKeyDialogResult {
+  const ApiKeyDialogResult.save(this.apiKey) : shouldDelete = false;
+  const ApiKeyDialogResult.delete() : apiKey = null, shouldDelete = true;
 
-  const ApiKeyDialog({super.key, required this.initialKey});
+  final String? apiKey;
+  final bool shouldDelete;
+}
+
+class ApiKeyDialog extends StatefulWidget {
+  final bool hasExistingKey;
+
+  const ApiKeyDialog({super.key, this.hasExistingKey = false});
 
   @override
   State<ApiKeyDialog> createState() => _ApiKeyDialogState();
 }
 
 class _ApiKeyDialogState extends State<ApiKeyDialog> {
-  late final TextEditingController _keyController;
-
-  @override
-  void initState() {
-    super.initState();
-    _keyController = TextEditingController(text: widget.initialKey);
-  }
+  final TextEditingController _keyController = TextEditingController();
 
   @override
   void dispose() {
@@ -266,12 +317,24 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
       content: TextField(
         controller: _keyController,
         obscureText: true,
-        decoration: const InputDecoration(
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: InputDecoration(
           labelText: 'API Key',
-          hintText: 'Masukkan API Key Gemini Anda',
+          hintText: widget.hasExistingKey
+              ? 'API Key tersimpan. Masukkan key baru untuk mengganti'
+              : 'Masukkan API Key Gemini Anda',
         ),
       ),
       actions: [
+        if (widget.hasExistingKey)
+          TextButton(
+            onPressed: () {
+              FocusScope.of(context).unfocus();
+              Navigator.of(context).pop(const ApiKeyDialogResult.delete());
+            },
+            child: const Text('Hapus'),
+          ),
         TextButton(
           onPressed: () {
             FocusScope.of(context).unfocus();
@@ -283,7 +346,7 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
           onPressed: () {
             FocusScope.of(context).unfocus();
             final key = _keyController.text.trim();
-            Navigator.of(context).pop(key);
+            Navigator.of(context).pop(ApiKeyDialogResult.save(key));
           },
           child: const Text('Simpan'),
         ),

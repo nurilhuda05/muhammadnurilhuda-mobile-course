@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/security/app_logger.dart';
 import '../../../../core/telemetry_service.dart';
 import '../providers/notes_providers.dart';
 import '../widgets/add_note_dialog.dart';
@@ -118,7 +119,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
                   loading: () =>
                       const Center(child: CircularProgressIndicator()),
                   error: (e, _) => ErrorView(
-                    message: '$e',
+                    message: AppLogger.sanitizeErrorMessage(e),
                     onRetry: () => ref.invalidate(notesProvider),
                   ),
                   data: (notes) {

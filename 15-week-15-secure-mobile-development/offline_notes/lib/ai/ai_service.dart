@@ -1,10 +1,25 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../core/security/app_logger.dart';
+import '../core/security/secret_store.dart';
 
 class AiService {
-  final _storage = const FlutterSecureStorage();
+  AiService({
+    SecretStore? secretStore,
+    this._httpClient,
+    this._requestTimeout = const Duration(seconds: 15),
+  }) : _secretStore = secretStore ?? SecureSecretStore();
+
+  static const String _apiKeyStorageKey = 'ai_api_key';
+
+  final SecretStore _secretStore;
+  final http.Client? _httpClient;
+  final Duration _requestTimeout;
+
   // Daftar URL model kandidat (mengatasi 404 jika model lama di-deprecate di endpoint v1beta)
   static const List<String> _candidateModelUrls = [
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
@@ -20,7 +35,12 @@ class AiService {
       'menampilkan data sensitif seperti NIK, nomor telepon, atau alamat rumah.';
 
   Future<String> ask(String question) async {
-    final apiKey = await _storage.read(key: 'ai_api_key');
+    final normalizedQuestion = question.trim();
+    if (normalizedQuestion.isEmpty) {
+      throw Exception('Pertanyaan tidak boleh kosong.');
+    }
+
+    final apiKey = (await getApiKey())?.trim();
     if (apiKey == null || apiKey.isEmpty) {
       throw Exception('API key tidak tersedia. Silakan atur di pengaturan.');
     }
@@ -29,73 +49,149 @@ class AiService {
       'contents': [
         {
           'parts': [
-            {'text': '$systemPrompt\n\nPertanyaan pengguna: $question'},
+            {
+              'text':
+                  '$systemPrompt\n\nPertanyaan pengguna: $normalizedQuestion',
+            },
           ],
         },
       ],
     });
 
-    String lastErrorMessage = 'Gagal menghubungi AI API.';
+    final client = _httpClient ?? http.Client();
+    final shouldCloseClient = _httpClient == null;
+    String lastErrorMessage = 'Layanan AI tidak tersedia saat ini.';
 
-    for (final apiUrl in _candidateModelUrls) {
-      final response = await http.post(
-        Uri.parse('$apiUrl?key=$apiKey'),
-        headers: {'Content-Type': 'application/json'},
-        body: requestBody,
+    try {
+      for (final apiUrl in _candidateModelUrls) {
+        final uri = Uri.parse(apiUrl);
+        if (uri.scheme != 'https') {
+          throw Exception(
+            'Koneksi tidak aman ditolak: wajib menggunakan HTTPS.',
+          );
+        }
+
+        final response = await client
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey,
+              },
+              body: requestBody,
+            )
+            .timeout(_requestTimeout);
+
+        if (response.statusCode == 200) {
+          return _parseSuccessResponse(response.body);
+        }
+
+        if (response.statusCode == 401 || response.statusCode == 403) {
+          throw Exception(
+            'Autentikasi API gagal (HTTP ${response.statusCode}). Periksa kembali API key Anda.',
+          );
+        }
+
+        if (response.statusCode == 429) {
+          throw Exception(
+            'Batas permintaan AI tercapai (HTTP 429). Coba lagi beberapa saat.',
+          );
+        }
+
+        final errorMessage = _buildSanitizedHttpError(response);
+        lastErrorMessage = errorMessage;
+
+        if (response.statusCode != 404) {
+          throw Exception(errorMessage);
+        }
+      }
+    } on TimeoutException {
+      throw Exception(
+        'Koneksi ke layanan AI habis waktu (timeout). Periksa jaringan Anda.',
       );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final candidates = data['candidates'] as List?;
-        if (candidates != null && candidates.isNotEmpty) {
-          final content = candidates[0]['content'];
-          final parts = content?['parts'] as List?;
-          if (parts != null && parts.isNotEmpty) {
-            return parts[0]['text'] ?? 'Tidak ada respons teks dari AI.';
-          }
-        }
-        return 'AI tidak memberikan jawaban.';
-      }
-
-      String errorMessage = 'HTTP ${response.statusCode}';
-      try {
-        final errorData = jsonDecode(response.body);
-        if (errorData['error']?['message'] != null) {
-          errorMessage =
-              'HTTP ${response.statusCode}: ${errorData['error']['message']}';
-        }
-      } catch (_) {
-        errorMessage = 'HTTP ${response.statusCode}: ${response.body}';
-      }
-      lastErrorMessage = errorMessage;
-
-      // Jika error bukan 404 (misal 400 Invalid key, 403, 429), langsung lempar error
-      if (response.statusCode != 404) {
-        throw Exception(errorMessage);
+    } on SocketException catch (e) {
+      AppLogger.log('AI network socket error', name: 'AiService', error: e);
+      throw Exception(
+        'Gagal terhubung ke layanan AI. Periksa koneksi internet Anda.',
+      );
+    } on http.ClientException catch (e) {
+      AppLogger.log('AI HTTP client error', name: 'AiService', error: e);
+      throw Exception(
+        'Gagal terhubung ke layanan AI. Periksa koneksi internet Anda.',
+      );
+    } finally {
+      if (shouldCloseClient) {
+        client.close();
       }
     }
 
     throw Exception(lastErrorMessage);
   }
 
-  Future<void> saveApiKey(String key) async {
+  String _parseSuccessResponse(String responseBody) {
     try {
-      await _storage.write(key: 'ai_api_key', value: key);
-    } catch (_) {
-      try {
-        await _storage.deleteAll();
-        await _storage.write(key: 'ai_api_key', value: key);
-      } catch (e) {
-        throw Exception('Gagal menyimpan API key: $e');
+      final data = jsonDecode(responseBody);
+      final candidates = data['candidates'] as List?;
+      if (candidates != null && candidates.isNotEmpty) {
+        final content = candidates[0]['content'];
+        final parts = content?['parts'] as List?;
+        if (parts != null && parts.isNotEmpty) {
+          return parts[0]['text'] as String? ??
+              'Tidak ada respons teks dari AI.';
+        }
       }
+      return 'AI tidak memberikan jawaban.';
+    } catch (e) {
+      AppLogger.log('AI response parse error', name: 'AiService', error: e);
+      throw Exception('Format respons layanan AI tidak valid.');
+    }
+  }
+
+  String _buildSanitizedHttpError(http.Response response) {
+    try {
+      final errorData = jsonDecode(response.body);
+      final apiMessage = errorData['error']?['message'];
+      if (apiMessage is String && apiMessage.trim().isNotEmpty) {
+        return AppLogger.sanitizeErrorMessage(
+          'HTTP ${response.statusCode}: ${apiMessage.trim()}',
+          fallback:
+              'Layanan AI mengembalikan status HTTP ${response.statusCode}.',
+        );
+      }
+    } catch (_) {
+      // Abaikan body non-JSON agar payload mentah tidak bocor ke UI.
+    }
+    return 'Layanan AI mengembalikan status HTTP ${response.statusCode}.';
+  }
+
+  Future<void> saveApiKey(String key) async {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('API key tidak boleh kosong.');
+    }
+    try {
+      await _secretStore.write(_apiKeyStorageKey, trimmed);
+    } catch (e) {
+      AppLogger.log('Gagal menulis API key', name: 'AiService', error: e);
+      throw Exception('Gagal menyimpan API key secara aman.');
     }
   }
 
   Future<String?> getApiKey() async {
+    return _secretStore.read(_apiKeyStorageKey);
+  }
+
+  Future<bool> hasApiKey() async {
+    final key = await getApiKey();
+    return key != null && key.trim().isNotEmpty;
+  }
+
+  Future<void> deleteApiKey() async {
     try {
-      return await _storage.read(key: 'ai_api_key');
-    } catch (_) {
-      return null;
+      await _secretStore.delete(_apiKeyStorageKey);
+    } catch (e) {
+      AppLogger.log('Gagal menghapus API key', name: 'AiService', error: e);
+      throw Exception('Gagal menghapus API key.');
     }
   }
 }

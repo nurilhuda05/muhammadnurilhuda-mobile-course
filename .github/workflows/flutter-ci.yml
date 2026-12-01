@@ -22,12 +22,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: week15-secure-mobile-development
+            working-dir: 15-week-15-secure-mobile-development/offline_notes
+            artifact-name: android-builds-week15
+            extra-build-flags: --obfuscate --split-debug-info=build/symbols
           - name: week14-deployment-monitoring
             working-dir: 14-week-14-deployment-monitoring/offline_notes
             artifact-name: android-builds-week14
+            extra-build-flags: ""
           - name: week13-ci-cd
             working-dir: 13-week-13-ci-cd-automation/offline_notes
             artifact-name: android-builds-week13
+            extra-build-flags: ""
     defaults:
       run:
         working-directory: ${{ matrix.working-dir }}
@@ -45,6 +51,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Install dependencies
         run: flutter pub get
@@ -55,14 +62,26 @@ jobs:
       - name: Run static analysis
         run: flutter analyze --fatal-infos
 
+      - name: Run security hygiene checks
+        if: matrix.name == 'week15-secure-mobile-development'
+        run: |
+          if git ls-files | grep -E '(\.env($|\.)|\.jks$|\.keystore$|key\.properties$)'; then
+            echo "ERROR: Secret/keystore file terdeteksi di Git!"
+            exit 1
+          fi
+          if grep -RIn --exclude-dir=build --exclude-dir=.dart_tool 'http://' lib; then
+            echo "ERROR: URL cleartext http:// terdeteksi di lib/!"
+            exit 1
+          fi
+
       - name: Run automated tests with coverage
-        run: flutter test --coverage
+        run: flutter test --no-pub --coverage --concurrency=1
 
       - name: Build Android APK
-        run: flutter build apk --release --android-skip-build-dependency-validation
+        run: flutter build apk --release --android-skip-build-dependency-validation ${{ matrix.extra-build-flags }}
 
       - name: Build Android App Bundle (AAB)
-        run: flutter build appbundle --release --android-skip-build-dependency-validation
+        run: flutter build appbundle --release --android-skip-build-dependency-validation ${{ matrix.extra-build-flags }}
 
       - name: Upload Android Build Artifacts
         uses: actions/upload-artifact@v4
