@@ -6,10 +6,11 @@ import 'package:offline_notes/features/chat_screen.dart';
 
 class _FakeErrorAiService extends AiService {
   String? _apiKey;
+  Object? errorToThrow;
 
   @override
   Future<String> ask(String question) async {
-    throw Exception('Simulasi API gagal / belum ada API key');
+    throw errorToThrow ?? Exception('Simulasi API gagal / belum ada API key');
   }
 
   @override
@@ -17,7 +18,12 @@ class _FakeErrorAiService extends AiService {
 
   @override
   Future<void> saveApiKey(String key) async {
-    _apiKey = key;
+    _apiKey = key.trim();
+  }
+
+  @override
+  Future<void> deleteApiKey() async {
+    _apiKey = null;
   }
 }
 
@@ -104,4 +110,61 @@ void main() {
       expect(await fakeAi.getApiKey(), 'AIzaSyTest12345');
     },
   );
+
+  testWidgets(
+    'ApiKeyDialog tidak memaparkan key lama secara plaintext dan tombol Hapus membersihkan key',
+    (WidgetTester tester) async {
+      final fakeAi = _FakeErrorAiService().._apiKey = 'AIzaSyExistingSecret999';
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [aiServiceProvider.overrideWithValue(fakeAi)],
+          child: const MaterialApp(home: ChatScreen()),
+        ),
+      );
+
+      await tester.tap(find.byIcon(Icons.vpn_key));
+      await tester.pumpAndSettle();
+
+      final dialogTextField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(dialogTextField.controller?.text ?? '', isEmpty);
+      expect(dialogTextField.obscureText, isTrue);
+      expect(find.text('Hapus'), findsOneWidget);
+
+      await tester.tap(find.text('Hapus'));
+      await tester.pumpAndSettle();
+
+      expect(await fakeAi.getApiKey(), isNull);
+      expect(
+        find.text('API Key berhasil dihapus dari penyimpanan aman.'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('ChatScreen menyamarkan API key jika muncul pada pesan error', (
+    WidgetTester tester,
+  ) async {
+    final fakeAi = _FakeErrorAiService()
+      ..errorToThrow = Exception('Gagal memakai key AIzaSyLeakAttempt12345');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [aiServiceProvider.overrideWithValue(fakeAi)],
+        child: const MaterialApp(home: ChatScreen()),
+      ),
+    );
+
+    await tester.enterText(find.byType(TextField), 'Tes error');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Layanan AI Sibuk'), findsOneWidget);
+    expect(find.textContaining('AIzaSyLeakAttempt12345'), findsNothing);
+    expect(find.textContaining('[REDACTED_API_KEY]'), findsOneWidget);
+  });
 }
