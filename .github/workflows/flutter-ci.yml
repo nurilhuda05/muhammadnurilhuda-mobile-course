@@ -51,6 +51,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Install dependencies
         run: flutter pub get
@@ -74,7 +75,7 @@ jobs:
           fi
 
       - name: Run automated tests with coverage
-        run: flutter test --coverage
+        run: flutter test --no-pub --coverage --concurrency=1
 
       - name: Build Android APK
         run: flutter build apk --release --android-skip-build-dependency-validation ${{ matrix.extra-build-flags }}
